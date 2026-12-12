@@ -35,6 +35,8 @@ nonisolated struct HomeSectionID: Hashable, Sendable {
     static let searchState = HomeSectionID(raw: "search.state")
     /// Home in December and early January: the Year in Review banner.
     static let yearInReview = HomeSectionID(raw: "yearInReview")
+    /// Home's page tabs (Home + the user's categories), under the first row.
+    static let categoryBar = HomeSectionID(raw: "categoryBar")
     static func searchGroup(_ key: String) -> HomeSectionID { .init(raw: "search.group:\(key)") }
     static func hub(_ hubID: String) -> HomeSectionID { .init(raw: "hub:\(hubID)") }
 }
@@ -103,6 +105,8 @@ enum HomeSectionKind: Equatable {
     /// count + focusable sort button and View menu,
     /// `MediaLibrarySortControl`).
     case sortHeader
+    /// Home's page tabs, a row of its own under the first shelf.
+    case categoryBar
     /// Library mode only — 6-across paginated poster grid of the whole
     /// library, sorted by `gridSort`; or, in the Collections view, the
     /// library's collection list whole.
@@ -416,6 +420,21 @@ struct HomeSectionData {
         )
     }
 
+    static func categoryBar() -> HomeSectionData {
+        HomeSectionData(
+            id: .categoryBar,
+            kind: .categoryBar,
+            title: nil,
+            headerStyle: .swiftUIInfiniteRow,
+            totalSize: nil,
+            items: [],
+            watchlistItems: [],
+            heroItems: [],
+            hubKey: nil,
+            hubIdentifier: nil
+        )
+    }
+
     static func yearInReview() -> HomeSectionData {
         HomeSectionData(
             id: .yearInReview,
@@ -582,7 +601,7 @@ final class PlexHomeViewController: UIViewController {
     /// Backmost ambient wash, diffused by the frost above it; latched once per screen
     /// (see updateAmbientIfNeeded()).
     private var ambientView: AmbientBackdropView!
-    private var backgroundBlurView: UIVisualEffectView!
+    private var backgroundBlurView: UIView!
     private var backdropView: HeroBackdropView!
     private var collectionView: UICollectionView!
     private lazy var nativeScroll = NativeFocusScrollCoordinator(scrollView: collectionView)
@@ -2381,7 +2400,11 @@ final class PlexHomeViewController: UIViewController {
         // surface doesn't use them.
         ambientView = AmbientBackdropView()
         ambientView.translatesAutoresizingMaskIntoConstraints = false
-        backgroundBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
+        // The wash is blurred in the artwork itself (Settings → Appearance → Background Blur); this layer
+        // only dims it, the way the old frosted material did.
+        backgroundBlurView = UIView()
+        backgroundBlurView.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+        ambientView.appliesBlurSetting = true
         backgroundBlurView.translatesAutoresizingMaskIntoConstraints = false
         backgroundBlurView.isUserInteractionEnabled = false
         backdropView = HeroBackdropView()
@@ -2441,7 +2464,6 @@ final class PlexHomeViewController: UIViewController {
         // pill (#298); Search hides the pill instead.
         var noHeroTop = ShellPillMetrics.contentClearance
         if case .search = mode { noHeroTop = view.safeAreaInsets.top }
-        if categoryBar.isVisibleBar { noHeroTop = HomeCategoryBarView.topOffset + HomeCategoryBarView.height }
         let topInset: CGFloat = showHomeHero ? 0 : noHeroTop
         if collectionView.contentInset.top != topInset {
             collectionView.contentInset.top = topInset
@@ -2475,11 +2497,13 @@ final class PlexHomeViewController: UIViewController {
     private var isHoverDrivingAmbient = false
     private var hoverAmbientTask: Task<Void, Never>?
 
-    /// The art a hovered tile washes the page with: the poster (a show's, for an episode), at full size.
+    /// The art a hovered tile washes the page with, at full size. The backdrop (the show's, for an
+    /// episode) is widescreen like the display, so it needs no heavy crop and matches the hero's art;
+    /// the poster is only the fallback for items with no backdrop.
     private func hoverAmbientURL(for item: MediaItem) -> URL? {
         guard !item.isGridPlaceholder else { return nil }
-        return item.grandparentArtwork?.poster ?? item.artwork.poster ?? item.artwork.thumbnail
-            ?? item.artwork.backdrop ?? item.grandparentArtwork?.backdrop
+        return item.artwork.backdrop ?? item.grandparentArtwork?.backdrop
+            ?? item.grandparentArtwork?.poster ?? item.artwork.poster ?? item.artwork.thumbnail
     }
 
     /// A tile took focus: after a short settle (so a fast scroll doesn't fetch every poster it passes)
@@ -3018,6 +3042,7 @@ final class PlexHomeViewController: UIViewController {
         collectionView.register(PosterSkeletonCell.self, forCellWithReuseIdentifier: PosterSkeletonCell.reuseID)
         collectionView.register(RecommendationsStateCell.self, forCellWithReuseIdentifier: RecommendationsStateCell.reuseID)
         collectionView.register(YearInReviewCardCell.self, forCellWithReuseIdentifier: YearInReviewCardCell.reuseID)
+        collectionView.register(HomeCategoryBarCell.self, forCellWithReuseIdentifier: HomeCategoryBarCell.reuseID)
         // Library-mode sort header (inert registration in home mode — the
         // .sortHeader section only ever exists in library snapshots).
         collectionView.register(MediaLibrarySortControl.self, forCellWithReuseIdentifier: MediaLibrarySortControl.reuseID)
@@ -3102,6 +3127,8 @@ final class PlexHomeViewController: UIViewController {
             return makeRecommendationsStateLayout()
         case .sortHeader:
             return makeSortHeaderSectionLayout(belowHero: sectionIndex > 0 && sectionsSnapshot[sectionIndex - 1].kind == .hero)
+        case .categoryBar:
+            return makeCategoryBarSectionLayout()
         case .grid, .watchlistGrid:
             return makeGridSectionLayout(section: section)
         case .searchPrompt, .searchState:
@@ -3109,6 +3136,18 @@ final class PlexHomeViewController: UIViewController {
         case .yearInReview:
             return makeHubSectionLayout(section: section, isContinueWatching: false, tile: MediaRowMetrics.yearInReview)
         }
+    }
+
+    /// Home's page tabs: one full-width row of fixed height under the first shelf.
+    private func makeCategoryBarSectionLayout() -> NSCollectionLayoutSection {
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1),
+                                          heightDimension: .absolute(HomeCategoryBarView.height))
+        let item = NSCollectionLayoutItem(layoutSize: size)
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [item])
+        let section = NSCollectionLayoutSection(group: group)
+        section.contentInsetsReference = .none
+        section.contentInsets = NSDirectionalEdgeInsets(top: 16, leading: 0, bottom: 16, trailing: 0)
+        return section
     }
 
     /// Full-width section for `MediaLibrarySortControl` (library mode only).
@@ -3147,8 +3186,10 @@ final class PlexHomeViewController: UIViewController {
             ? MediaRowMetrics.posterGridPitch + MediaRowMetrics.posterCaptionSpace
             : tile.frame.height + MediaRowMetrics.focusGrowthPadding
 
+        // Posters and music keep the width the shelf rows give them, whatever the Poster Size; the
+        // leftover width sits at the trailing edge. Playlists fill their three columns.
         let itemSize = NSCollectionLayoutSize(
-            widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
+            widthDimension: isPlaylists ? .fractionalWidth(1.0 / CGFloat(columns)) : .absolute(tile.frame.width),
             heightDimension: .absolute(groupHeight)
         )
         let item = NSCollectionLayoutItem(layoutSize: itemSize)
@@ -3335,7 +3376,7 @@ final class PlexHomeViewController: UIViewController {
         let section = sectionsSnapshot[index]
         let loadedCount: Int
         switch section.kind {
-        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
+        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar,
              .searchPrompt, .searchState, .yearInReview:
             loadedCount = 0
         case .continueWatching, .recentlyAdded, .recommendations, .grid, .discoverList,
@@ -3564,6 +3605,11 @@ final class PlexHomeViewController: UIViewController {
         case .yearInReview:
             let cell = collectionView.dequeueReusableCell(withReuseIdentifier: YearInReviewCardCell.reuseID, for: indexPath) as! YearInReviewCardCell
             cell.configure(year: yearInReview?.review.year ?? 0)
+            return cell
+
+        case .categoryBar:
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: HomeCategoryBarCell.reuseID, for: indexPath) as! HomeCategoryBarCell
+            cell.host(categoryBar)
             return cell
         }
     }
@@ -3930,10 +3976,13 @@ final class PlexHomeViewController: UIViewController {
             .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                if MediaRowMetrics.showsPosterTitles != self.lastShowsPosterTitles {
+                if MediaRowMetrics.showsPosterTitles != self.lastShowsPosterTitles
+                    || MediaRowMetrics.posterSizePercent != self.lastPosterSize {
                     self.lastShowsPosterTitles = MediaRowMetrics.showsPosterTitles
+                    self.lastPosterSize = MediaRowMetrics.posterSizePercent
                     self.reloadForPosterTitles()
                 }
+                self.ambientView.refreshBlur()
                 self.backdropView.isHidden = !self.showHomeHero
                 if !self.showHomeHero {
                     self.setHeroBackdrop(url: nil)
@@ -4064,6 +4113,8 @@ final class PlexHomeViewController: UIViewController {
                                   itemID: isPlaceholder ? Self.heroLoadingItemToken : "hero-overlay")]
             case .sortHeader:
                 ids = [Self.sortHeaderItemID]
+            case .categoryBar:
+                ids = [HomeItemID(sectionID: section.id, itemID: "category-bar")]
             case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .searchGrid, .searchPeople, .liveChannels:
                 // Shelf rows are ONE diffable item — the ShelfRowCell hosts
                 // the tiles in its own horizontal collection view (and shows
@@ -4133,7 +4184,7 @@ final class PlexHomeViewController: UIViewController {
         switch kind {
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .searchGrid, .searchPeople, .liveChannels: return true
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .yearInReview: return false
+             .sortHeader, .categoryBar, .searchPrompt, .searchState, .yearInReview: return false
         }
     }
 
@@ -4249,6 +4300,7 @@ final class PlexHomeViewController: UIViewController {
     }
 
     private var lastShowsPosterTitles = MediaRowMetrics.showsPosterTitles
+    private var lastPosterSize = MediaRowMetrics.posterSizePercent
 
     /// Row heights and tile captions both read the setting, so re-run the layout and every cell.
     private func reloadForPosterTitles() {
@@ -4381,7 +4433,7 @@ final class PlexHomeViewController: UIViewController {
                            imageURL: person.imageURL)
             return cell
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .yearInReview:
+             .sortHeader, .categoryBar, .searchPrompt, .searchState, .yearInReview:
             return nil
         }
     }
@@ -4445,7 +4497,7 @@ final class PlexHomeViewController: UIViewController {
         case .searchPeople:
             presentPersonPage(section.people[itemIndex])
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .yearInReview:
+             .sortHeader, .categoryBar, .searchPrompt, .searchState, .yearInReview:
             return
         }
     }
@@ -4458,7 +4510,7 @@ final class PlexHomeViewController: UIViewController {
         case .continueWatching, .recentlyAdded:
             break
         case .hero, .watchlist, .watchlistGrid, .recommendations, .grid, .discoverList,
-             .recommendationsLoading, .recommendationsError, .sortHeader,
+             .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar,
              .searchPrompt, .searchState, .yearInReview, .searchGrid, .searchPeople, .liveChannels:
             return  // No pagination for these (hubKey == nil)
         }
@@ -4536,7 +4588,7 @@ final class PlexHomeViewController: UIViewController {
         case .watchlist:
             presentWatchlistTileMenu(sectionID: sectionID, itemIndex: itemIndex)
         case .hero, .grid, .watchlistGrid, .recommendationsLoading, .recommendationsError,
-             .sortHeader, .searchPrompt, .searchState, .yearInReview, .searchPeople:
+             .sortHeader, .categoryBar, .searchPrompt, .searchState, .yearInReview, .searchPeople:
             return  // hero / state cells and people don't get menus
         }
     }
@@ -4547,15 +4599,8 @@ final class PlexHomeViewController: UIViewController {
 
     private func configureCategoryBar() {
         guard case .home = mode else { return }
-        categoryBar.translatesAutoresizingMaskIntoConstraints = false
+        // The bar lives in the collection as its own section (`.categoryBar`); the cell hosts this view.
         categoryBar.onSelect = { [weak self] page in self?.selectHomePage(page) }
-        view.addSubview(categoryBar)
-        NSLayoutConstraint.activate([
-            categoryBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            categoryBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            categoryBar.topAnchor.constraint(equalTo: view.topAnchor, constant: HomeCategoryBarView.topOffset),
-            categoryBar.heightAnchor.constraint(equalToConstant: HomeCategoryBarView.height),
-        ])
         refreshCategoryBar()
     }
 
@@ -4576,7 +4621,11 @@ final class PlexHomeViewController: UIViewController {
         wantsCategoryBarFocus = true
         applySnapshot(animated: false)
         updateContentTopInset()
-        collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+        // The tabs are under the first row now: bring them back into view rather than jumping to the top.
+        collectionView.layoutIfNeeded()
+        let barIndex = sectionsSnapshot.firstIndex { $0.kind == .categoryBar }
+        let target = barIndex.flatMap { restingOffsetY(forSection: $0) } ?? -collectionView.adjustedContentInset.top
+        collectionView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
         setNeedsFocusUpdate()
         updateFocusIfNeeded()
     }
@@ -4755,7 +4804,7 @@ final class PlexHomeViewController: UIViewController {
             }
             return playableItem(section.items[itemIndex])
         case .watchlist, .watchlistGrid, .hero, .grid, .recommendationsLoading,
-             .recommendationsError, .sortHeader, .searchPrompt, .searchState, .yearInReview, .searchPeople,
+             .recommendationsError, .sortHeader, .categoryBar, .searchPrompt, .searchState, .yearInReview, .searchPeople,
              .liveChannels:
             return nil
         }
@@ -5189,7 +5238,22 @@ final class PlexHomeViewController: UIViewController {
             // else: no section when recommendations come back empty.
         }
 
-        return sections
+        return insertingCategoryBar(into: sections)
+    }
+
+    /// Home's page tabs sit under the first shelf row (after Continue Watching when it leads), at the
+    /// end when the page has no shelf row yet. Shown only once a category exists.
+    private func insertingCategoryBar(into sections: [HomeSectionData]) -> [HomeSectionData] {
+        guard isHomeMode, !homeCategories.isEmpty else { return sections }
+        var result = sections
+        let firstShelf = result.firstIndex { section in
+            switch section.kind {
+            case .continueWatching, .recentlyAdded, .recommendations, .watchlist: return true
+            default: return false
+            }
+        }
+        result.insert(.categoryBar(), at: firstShelf.map { $0 + 1 } ?? result.count)
+        return result
     }
 
     /// Home's rows with two servers, never merged: each server's Continue
@@ -6193,6 +6257,8 @@ final class PlexHomeViewController: UIViewController {
             return  // hero overlay + state cells handle their own input
         case .sortHeader:
             return  // the embedded buttons open their own menus
+        case .categoryBar:
+            return  // the tabs are buttons with their own action
         case .searchPrompt, .searchState:
             return  // recents pills / Try Again are FocusableActionButtons
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .searchGrid, .searchPeople, .liveChannels:
@@ -6995,7 +7061,7 @@ final class PlexHomeViewController: UIViewController {
         guard let sectionIndex = sectionsSnapshot.firstIndex(where: { $0.id.raw == target.rowID }) else { return nil }
         let section = sectionsSnapshot[sectionIndex]
         switch section.kind {
-        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
+        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar,
              .searchPrompt, .searchState, .yearInReview, .searchPeople, .liveChannels:
             return nil
         case .continueWatching, .recentlyAdded, .recommendations, .grid, .discoverList,
@@ -7295,7 +7361,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         case .continueWatching, .recentlyAdded, .watchlist, .recommendations, .discoverList, .searchGrid, .searchPeople,
              .liveChannels:
             break
-        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .grid,
+        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar, .grid,
              .watchlistGrid, .searchPrompt, .searchState, .yearInReview:
             return true
         }
@@ -7336,7 +7402,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
         (cell as? ShelfRowCell)?.tilesHiddenForPreview =
             previewHiddenRowID != nil && section.id.raw == previewHiddenRowID
         switch section.kind {
-        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
+        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar,
              .searchPrompt, .searchState, .yearInReview, .searchGrid, .searchPeople, .watchlistGrid:
             return  // No pagination for these (the watchlist is fetched whole)
         case .continueWatching, .recentlyAdded, .recommendations, .watchlist, .discoverList, .liveChannels:
@@ -8238,7 +8304,7 @@ extension PlexHomeViewController: UICollectionViewDelegate {
             // point at the previous cell when it's already on screen
             // (ported from MediaLibraryViewController.updateLeftEdgeGuide).
             break
-        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader,
+        case .hero, .recommendationsLoading, .recommendationsError, .sortHeader, .categoryBar,
              .searchPrompt, .searchState, .yearInReview:
             leftEdgeFocusGuide.preferredFocusEnvironments = []
             return

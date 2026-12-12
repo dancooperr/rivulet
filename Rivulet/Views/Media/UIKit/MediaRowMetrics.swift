@@ -26,8 +26,30 @@ enum MediaRowMetrics {
         return (column * CGFloat(span) + tileGap * CGFloat(span - 1)).rounded(.down)
     }
 
+    /// Settings → Appearance → Poster Size: the poster's width as a percentage of the default (six across
+    /// at 100%). The count across a row follows from the width.
+    static let posterSizeKey = "posterSizePercent"
+    static let posterSizeRange = 70...150
+    static let posterSizeStep = 5
+    static let posterSizeDefault = 100
+    static var posterSizePercent: Int {
+        let stored = (UserDefaults.standard.object(forKey: posterSizeKey) as? Int) ?? posterSizeDefault
+        return min(posterSizeRange.upperBound, max(posterSizeRange.lowerBound, stored))
+    }
+    static func setPosterSizePercent(_ percent: Int) {
+        let clamped = min(posterSizeRange.upperBound, max(posterSizeRange.lowerBound, percent))
+        UserDefaults.standard.set(clamped, forKey: posterSizeKey)
+    }
+
+    /// Posters that fit fully across a row at the chosen size (a 40 pt gap between artwork).
+    static var posterFullCount: Int {
+        max(1, Int((1920 - 2 * rowLeading + tileGap) / (posterArtWidth + tileGap)))
+    }
+    /// The default-size poster's width: six across, the Apple TV app's grid.
+    private static var posterBaseWidth: CGFloat { gridWidth(columns: 6) }
+    private static var posterArtWidth: CGFloat { (posterBaseWidth * CGFloat(posterSizePercent) / 100).rounded(.down) }
+
     /// Fully-visible tile count per shelf type (the N in the equation).
-    static let posterFullCount = 6
     static let cwFullCount = 5
     static let liveFullCount = 4
 
@@ -79,21 +101,22 @@ enum MediaRowMetrics {
     // MARK: Tiles
 
     /// 2:3 poster (PosterCell, WatchlistPosterCell, detail Related row).
-    static let poster: Tile = {
-        let width = gridWidth(columns: posterFullCount)
+    /// Computed, not stored: the Poster Size setting changes it while the app runs.
+    static var poster: Tile {
+        let width = posterArtWidth
         return Tile(art: CGSize(width: width, height: width * 1.5), growth: CGSize(width: 20, height: 30))
-    }()
-    static let posterWidth = poster.frame.width
-    static let posterHeight = poster.frame.height
+    }
+    static var posterWidth: CGFloat { poster.frame.width }
+    static var posterHeight: CGFloat { poster.frame.height }
 
     /// 1:1 square for music (artist/album/track): the poster's grid column.
-    static let music = Tile(art: CGSize(width: poster.art.width, height: poster.art.width))
+    static var music: Tile { Tile(art: CGSize(width: poster.art.width, height: poster.art.width)) }
 
     /// A cast or crew circle over name and subtitle (`CastCell`), the detail page's cast row.
     /// The photo's focus effect is the system's, so the frame is the circle with no growth.
-    static let person = Tile(art: CGSize(width: poster.art.width, height: 355), growth: .zero)
-    static let musicWidth = music.frame.width
-    static let musicHeight = music.frame.height
+    static var person: Tile { Tile(art: CGSize(width: poster.art.width, height: 355), growth: .zero) }
+    static var musicWidth: CGFloat { music.frame.width }
+    static var musicHeight: CGFloat { music.frame.height }
 
     /// Continue Watching card: a 16:9 still over a 48pt band (Apple's Up Next).
     static let continueWatching: Tile = {

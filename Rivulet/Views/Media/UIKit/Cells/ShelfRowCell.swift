@@ -351,7 +351,7 @@ final class ShelfRowCell: UICollectionViewCell {
                    identities: [String] = []) {
         boundIdentities = identities
         let kindChanged = kind != tileKind || panelOvershoot != self.panelOvershoot
-            || captionHeight != self.captionHeight
+            || captionHeight != self.captionHeight || appliedPosterColumns != MediaRowMetrics.posterFullCount
         tileKind = kind
         self.panelOvershoot = panelOvershoot
         self.captionHeight = captionHeight
@@ -577,7 +577,11 @@ final class ShelfRowCell: UICollectionViewCell {
             }
     }
 
+    /// The Poster Size the flow layout was last sized for, so a change re-applies the metrics.
+    private var appliedPosterColumns = MediaRowMetrics.posterFullCount
+
     private func applyMetrics(for kind: TileKind) {
+        appliedPosterColumns = MediaRowMetrics.posterFullCount
         flow.itemSize = CGSize(width: kind.tileWidth, height: kind.tileHeight + captionHeight)
         flow.minimumLineSpacing = kind.gap
         flow.minimumInteritemSpacing = kind.gap

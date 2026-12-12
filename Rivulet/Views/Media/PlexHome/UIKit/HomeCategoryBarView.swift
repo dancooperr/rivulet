@@ -7,8 +7,7 @@
 //
 //  The tabs for Home's categories: "Home" first, then the user's own. Move focus onto a tab and
 //  press Select to switch page. Shown only once a category exists. Sits under the shell's
-//  sidebar pill, over the top of the page; `PlexHomeViewController` insets the rows below it
-//  on pages that have no hero.
+//  first shelf row, as a section of its own (`HomeCategoryBarCell` hosts it).
 //
 
 import UIKit
@@ -124,5 +123,39 @@ final class HomeCategoryBarView: UIView {
     /// Repaint every tab after the selection moved.
     func refreshSelection() {
         buttons.forEach { $0.button.setNeedsUpdateConfiguration() }
+    }
+}
+
+
+/// Hosts the controller's single `HomeCategoryBarView` as a section under the first row. The view is
+/// shared and moved in rather than rebuilt, so its focus and selection survive a snapshot apply.
+@MainActor
+final class HomeCategoryBarCell: UICollectionViewCell {
+    static let reuseID = "HomeCategoryBarCell"
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        clipsToBounds = false
+        contentView.clipsToBounds = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The tabs take focus, not the cell around them.
+    override var canBecomeFocused: Bool { false }
+
+    func host(_ bar: HomeCategoryBarView) {
+        guard bar.superview !== contentView else { return }
+        bar.removeFromSuperview()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: contentView.topAnchor),
+            bar.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            bar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+        ])
     }
 }

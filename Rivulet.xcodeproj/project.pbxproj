@@ -1416,14 +1416,14 @@
 			repositoryURL = "https://github.com/superuser404notfound/AetherEngine";
 			requirement = {
 				kind = exactVersion;
-				version = 7.78.0;
+				version = 7.82.0;
 			};
 			traits = (
-				DolbyVisionFelCurves,
-				DualLayerDolbyVision,
-				DolbyVisionStillReshaping,
-				TrueHDObjectAudio,
 				DTSXObjectAudio,
+				DolbyVisionFelCurves,
+				DolbyVisionStillReshaping,
+				DualLayerDolbyVision,
+				TrueHDObjectAudio,
 			);
 		};
 		B2000020AAAA000000000002 /* XCRemoteSwiftPackageReference "LibassBuild" */ = {
@@ -1441,8 +1441,6 @@
 				kind = revision;
 				revision = 1b0ed50d686873128a4129b3510ce3914c849bab;
 			};
-			traits = (
-			);
 		};
 		B2000020AAAA000000000004 /* XCRemoteSwiftPackageReference "SwiftDraw" */ = {
 			isa = XCRemoteSwiftPackageReference;

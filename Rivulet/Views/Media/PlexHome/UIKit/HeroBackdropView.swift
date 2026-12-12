@@ -59,6 +59,10 @@ final class HeroBackdropView: UIView {
     /// Feathers the bottom edge so that once the hero lifts off the first shelf it dissolves into the
     /// ambient wash behind it instead of ending in a hard line.
     private let edgeFeather = CAGradientLayer()
+    private var featherStart: CGFloat = HeroBackdropView.featherStartAtRest
+    /// Where the fade begins (fraction of the hero's height): at rest, and once the hero has lifted off the shelf.
+    private static let featherStartAtRest: CGFloat = 0.80
+    private static let featherStartLifted: CGFloat = 0.40
     private let scrimLayers: [CAGradientLayer]
 
     private var currentURL: URL?
@@ -311,7 +315,18 @@ final class HeroBackdropView: UIView {
     /// rests at offset 0.
     func applyScrollOffset(_ offset: CGFloat, shelfTop: CGFloat) {
         transform = CGAffineTransform(translationX: 0, y: -Self.scrollLift(offset, shelfTop: shelfTop, height: bounds.height))
-        isShowcased = Self.showcasePercentage(offset, shelfTop: shelfTop) > 0
+        let showcase = Self.showcasePercentage(offset, shelfTop: shelfTop)
+        isShowcased = showcase > 0
+        // The soft edge grows as the hero lifts, so the art melts into the wash behind it rather than
+        // ending in a line the moment it comes off the first shelf.
+        let start = Self.featherStartAtRest - (Self.featherStartAtRest - Self.featherStartLifted) * (1 - showcase)
+        if abs(start - featherStart) > 0.002 {
+            featherStart = start
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            edgeFeather.locations = [0, NSNumber(value: Double(start)), 1]
+            CATransaction.commit()
+        }
         updateThemeVideoSuspension()
     }
 

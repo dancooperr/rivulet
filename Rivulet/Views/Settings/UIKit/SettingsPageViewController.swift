@@ -311,6 +311,11 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
             next()
             (collectionView.cellForItem(at: indexPath) as? SettingsCell)?.updateValue(value())
             refreshDimmedRows()
+        case .slider(_, let position, let step):
+            // Select wraps round from the last notch to the first.
+            let (index, count) = position()
+            step(index >= count - 1 ? -(count - 1) : 1)
+            (collectionView.cellForItem(at: indexPath) as? SettingsCell)?.updateValue(item.valueText)
         case .action(_, let handler):
             handler(self)
         case .option(_, let select):
@@ -347,6 +352,21 @@ extension SettingsPageViewController: UICollectionViewDataSource, UICollectionVi
     /// of moving focus to a neighbour.
     func collectionView(_ collectionView: UICollectionView,
                         shouldUpdateFocusIn context: UICollectionViewFocusUpdateContext) -> Bool {
-        !reorder.isMoving
+        if reorder.isMoving { return false }
+        // Left/Right on a slider move it a notch instead of moving focus. At either end the press is
+        // let through, so focus is never trapped on the row.
+        let heading = context.focusHeading
+        if heading.contains(.left) || heading.contains(.right),
+           let path = context.previouslyFocusedIndexPath, rows.indices.contains(path.item),
+           case .slider(_, let position, let step) = rows[path.item].kind {
+            let delta = heading.contains(.right) ? 1 : -1
+            let (index, count) = position()
+            if index + delta >= 0, index + delta < count {
+                step(delta)
+                (collectionView.cellForItem(at: path) as? SettingsCell)?.updateValue(rows[path.item].valueText)
+                return false
+            }
+        }
+        return true
     }
 }

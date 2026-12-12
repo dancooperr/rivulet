@@ -31,6 +31,9 @@ struct SettingsRowItem {
         case toggle(get: () -> Bool, set: (Bool) -> Void,
                     didChange: ((Bool, UIViewController) -> Void)? = nil)
         case cycle(value: () -> String, next: () -> Void)
+        /// A stepped slider: Left/Right move it one notch (`position` is the notch and the count), Select
+        /// wraps. `label` is the value written beside the track.
+        case slider(label: () -> String, position: () -> (index: Int, count: Int), step: (Int) -> Void)
         /// Handler receives the presenting VC so it can present a modal /
         /// confirmation (sign-in, clear-cache alert, etc.).
         case action(destructive: Bool, handler: (UIViewController) -> Void)
@@ -142,6 +145,10 @@ struct SettingsRowItem {
         case .navigationAction(_, let value, _): return value?()
         case .toggle(let get, _, _): return get() ? String(localized: "On") : String(localized: "Off")
         case .cycle(let value, _): return value()
+        case .slider(let label, let position, _):
+            let (index, count) = position()
+            let track = (0..<count).map { $0 == index ? "●" : "─" }.joined()
+            return "◀  \(track)  ▶    \(label())"
         case .info(let value): return value()
         case .selectable(_, let value, _): return value()
         // Show the current value; fall back to the placeholder (or "Not set")
@@ -521,6 +528,19 @@ enum SettingsContent {
                 get: { !SettingsStore.bool("skipPreviewCarousel", default: false) },
                 set: { SettingsStore.setBool("skipPreviewCarousel", !$0) })),
             toggle("posterTitles", "Titles Under Posters", key: MediaRowMetrics.posterTitlesKey, default: MediaRowMetrics.posterTitlesDefault),
+            SettingsRowItem(id: "posterSize", title: "Poster Size",
+                            kind: .slider(label: { "\(MediaRowMetrics.posterSizePercent)%" },
+                                          position: {
+                                              let range = MediaRowMetrics.posterSizeRange
+                                              let step = MediaRowMetrics.posterSizeStep
+                                              return ((MediaRowMetrics.posterSizePercent - range.lowerBound) / step,
+                                                      (range.upperBound - range.lowerBound) / step + 1)
+                                          },
+                                          step: { MediaRowMetrics.setPosterSizePercent(
+                                              MediaRowMetrics.posterSizePercent + $0 * MediaRowMetrics.posterSizeStep) })),
+            SettingsRowItem(id: "backgroundBlur", title: "Background Blur",
+                            kind: .cycle(value: { BackgroundBlurLevel.current.title },
+                                         next: { SettingsStore.setString(BackgroundBlurLevel.key, BackgroundBlurLevel.current.next.rawValue) })),
 
             // Titles drop whatever their caption already says ("Home Hero" under
             // HOME reads as "Home Home Hero"), the way Apple TV Settings puts a
@@ -1934,4 +1954,3 @@ enum SettingsContent {
         ), isEnabled: enabledWhen ?? { true })
     }
 }
-

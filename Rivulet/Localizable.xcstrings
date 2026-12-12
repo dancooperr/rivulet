@@ -4164,6 +4164,9 @@
         }
       }
     },
+    "Background Blur" : {
+
+    },
     "Before playing something you have started, asks whether to resume or start from the beginning, like the Apple TV app." : {
       "localizations" : {
         "de" : {
@@ -10475,6 +10478,9 @@
         }
       }
     },
+    "Heavy" : {
+
+    },
     "Height" : {
       "localizations" : {
         "de" : {
@@ -12029,6 +12035,9 @@
         }
       }
     },
+    "Light" : {
+
+    },
     "Likely Cause" : {
 
     },
@@ -12613,6 +12622,9 @@
           }
         }
       }
+    },
+    "Medium" : {
+
     },
     "Memory" : {
       "localizations" : {
@@ -16204,6 +16216,9 @@
           }
         }
       }
+    },
+    "Poster Size" : {
+
     },
     "Posters" : {
       "localizations" : {
