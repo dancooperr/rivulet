@@ -1419,11 +1419,7 @@
 				version = 7.82.0;
 			};
 			traits = (
-				DTSXObjectAudio,
 				DolbyVisionFelCurves,
-				DolbyVisionStillReshaping,
-				DualLayerDolbyVision,
-				TrueHDObjectAudio,
 			);
 		};
 		B2000020AAAA000000000002 /* XCRemoteSwiftPackageReference "LibassBuild" */ = {
