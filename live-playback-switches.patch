@@ -1,0 +1,148 @@
+diff -ruN '--exclude=.DS_Store' a/Rivulet/Services/Plex/Playback/AetherPlayer.swift Rivulet-Fork/Rivulet/Services/Plex/Playback/AetherPlayer.swift
+--- a/Rivulet/Services/Plex/Playback/AetherPlayer.swift	2026-12-07 23:18:19.000000000 +0000
++++ b/Rivulet/Services/Plex/Playback/AetherPlayer.swift	2026-12-09 09:46:06.444526545 +0000
+@@ -1066,6 +1066,9 @@
+     /// Speaker layout ("7.1.4"…) object audio renders into; absent = off.
+     static let heightSpeakersKey = "heightSpeakers"
+ 
++    /// The Height Speakers choices in menu order; "" is Off.
++    static let heightSpeakerLayouts = ["", "5.1.2", "5.1.4", "7.1.2", "7.1.4", "9.1.6"]
++
+     /// ML upscaling of SDR below 1080p (#846); absent = off.
+     static let upscaleKey = "upscaleLowResolution"
+ 
+diff -ruN '--exclude=.DS_Store' a/Rivulet/Views/Player/PlayerContainerViewController.swift Rivulet-Fork/Rivulet/Views/Player/PlayerContainerViewController.swift
+--- a/Rivulet/Views/Player/PlayerContainerViewController.swift	2026-12-07 23:18:19.000000000 +0000
++++ b/Rivulet/Views/Player/PlayerContainerViewController.swift	2026-12-09 09:46:06.460250831 +0000
+@@ -930,6 +930,7 @@
+                 content: CardTrackListView.audioMenu(
+                     tracks: vm.audioTracks, selectedTrackId: vm.currentAudioTrackId,
+                     syncing: vm.aetherPlayer,
++                    extraChoices: [self.heightSpeakersChoice(vm)].compactMap { $0 },
+                     onSelect: { [weak vm, weak self] id in
+                         if let id { vm?.selectAudioTrack(id: id) }
+                         self?.activeRailPanel?.dismissPanel()
+@@ -1331,7 +1332,7 @@
+ 
+         case .playbackOptions:
+             // One card per setting; a new setting is one more case in `playbackMenu`.
+-            let pane = PlaybackOptionsPaneView(lists: (0..<3).map { playbackMenu($0, vm) },
++            let pane = PlaybackOptionsPaneView(lists: (0..<playbackCardCount(vm)).map { playbackMenu($0, vm) },
+                                                current: playbackCard) { [weak self] column in
+                 guard let self, let vm = self.viewModel else { return nil }
+                 return self.playbackMenu(column, vm)
+@@ -1362,14 +1363,60 @@
+         pane.lists[1].updateTrack(auto, subtitle: Self.qualityPlaying(vm))
+     }
+ 
++    /// Speed, Quality and Picture, plus Dolby Vision when this title is Profile 7 on a self-built app.
++    private func playbackCardCount(_ vm: UniversalPlayerViewModel) -> Int {
++        showsDolbyVisionCard(vm) ? 4 : 3
++    }
++
++    private func showsDolbyVisionCard(_ vm: UniversalPlayerViewModel) -> Bool {
++        AetherPlayer.buildsFEL && AetherPlayer.displaySupportsDolbyVision
++            && vm.canReloadForPlaybackTraits && vm.aetherPlayer?.dolbyVisionProfile7Mode != nil
++    }
++
+     private func playbackMenu(_ column: Int, _ vm: UniversalPlayerViewModel) -> CardTrackListView {
+         switch column {
+         case 0: speedMenu(vm)
+         case 1: qualityMenu(vm)
+-        default: pictureMenu(vm)
++        case 2: pictureMenu(vm)
++        default: dolbyVisionMenu(vm)
+         }
+     }
+ 
++    /// Dolby Vision Profile 7 mode (#811), the Settings > Playback pick made live: the title reloads
++    /// at the playhead with the new mode. Dual Layer is the FEL composite; FEL Curves, Standard and
++    /// HDR10 are the stock paths, so the rows compare like for like.
++    private func dolbyVisionMenu(_ vm: UniversalPlayerViewModel) -> CardTrackListView {
++        let modes = DolbyVisionProfile7Mode.choices(dualLayerBuilt: AetherPlayer.buildsFEL)
++        let current = DolbyVisionProfile7Mode.current()
++        let rows = modes.enumerated().map { index, mode in
++            CardTrackListView.Row(title: mode.title, subtitle: nil, trackId: index, isSelected: mode == current)
++        }
++        return CardTrackListView(header: String(localized: "Dolby Vision"), rows: rows, onSelect: { [weak vm, weak self] index in
++            guard let index, modes.indices.contains(index), modes[index] != DolbyVisionProfile7Mode.current() else { return }
++            SettingsStore.setString(DolbyVisionProfile7Mode.key, modes[index].rawValue)
++            self?.playbackCard = 3
++            self?.playbackOptionsPane?.lists[3].checkTrack(index)
++            vm?.reloadForPlaybackTraits()
++        })
++    }
++
++    /// Height Speakers (#609) in the Audio menu: nil unless this build carries the object-audio traits
++    /// and the file route is playing. A pick reloads the title at the playhead.
++    private func heightSpeakersChoice(_ vm: UniversalPlayerViewModel) -> CardChoiceConfig? {
++        guard AetherPlayer.buildsHeightAudio, vm.canReloadForPlaybackTraits else { return nil }
++        let layouts = AetherPlayer.heightSpeakerLayouts
++        func saved() -> String { SettingsStore.string(AetherPlayer.heightSpeakersKey, default: "") }
++        return CardChoiceConfig(
++            title: String(localized: "Height Speakers"),
++            options: layouts.map { $0.isEmpty ? String(localized: "Off") : $0 },
++            selected: { layouts.firstIndex(of: saved()) ?? 0 },
++            onSelect: { [weak vm] index in
++                guard layouts.indices.contains(index), layouts[index] != saved() else { return }
++                SettingsStore.setString(AetherPlayer.heightSpeakersKey, layouts[index])
++                vm?.reloadForPlaybackTraits()
++            })
++    }
++
+     /// A pick stays in the pane: its card rebuilds with the new choice checked (and Picture's
+     /// adjustments where they apply).
+     private func playbackPicked(_ column: Int) {
+diff -ruN '--exclude=.DS_Store' a/Rivulet/Views/Player/UIKit/CardTrackListView.swift Rivulet-Fork/Rivulet/Views/Player/UIKit/CardTrackListView.swift
+--- a/Rivulet/Views/Player/UIKit/CardTrackListView.swift	2026-12-07 23:18:19.000000000 +0000
++++ b/Rivulet/Views/Player/UIKit/CardTrackListView.swift	2026-12-09 09:46:06.457064006 +0000
+@@ -125,8 +125,9 @@
+     /// The audio menu in the TV app's order: Audio Adjustments, then Audio Track, then Delay.
+     /// `syncing` adds the A/V sync stepper; nil where the engine can't move audio.
+     static func audioMenu(tracks: [MediaTrack], selectedTrackId: Int?, syncing player: AetherPlayer? = nil,
++                          extraChoices: [CardChoiceConfig] = [],
+                           onSelect: @escaping (Int?) -> Void) -> CardTrackListView {
+-        let choices = SystemAudioAdjustment.menuChoices
++        let choices = SystemAudioAdjustment.menuChoices + extraChoices
+         let toggles = SystemAudioAdjustment.menuToggles
+         let steppers = player.map { player in
+             [CardStepperConfig(title: "Delay",
+diff -ruN '--exclude=.DS_Store' a/Rivulet/Views/Player/UniversalPlayerViewModel.swift Rivulet-Fork/Rivulet/Views/Player/UniversalPlayerViewModel.swift
+--- a/Rivulet/Views/Player/UniversalPlayerViewModel.swift	2026-12-07 23:18:19.000000000 +0000
++++ b/Rivulet/Views/Player/UniversalPlayerViewModel.swift	2026-12-09 09:46:06.452526545 +0000
+@@ -3873,6 +3873,23 @@
+         return task
+     }
+ 
++    /// Height Speakers and the Dolby Vision mode are read when the engine loads a file. Only the
++    /// direct file route applies them; a server transcode never carries either.
++    var canReloadForPlaybackTraits: Bool {
++        aetherPlayer != nil && activeStreamPlan == .original && !isStacked
++    }
++
++    /// Reloads the file at the playhead so a changed Height Speakers or Dolby Vision pick applies now
++    /// rather than from the next title. Keeps the paused state and the audio and subtitle picks.
++    func reloadForPlaybackTraits() {
++        guard canReloadForPlaybackTraits else { return }
++        enqueueStreamWork { vm in
++            guard vm.canReloadForPlaybackTraits else { return }
++            await vm.reloadStream(toOriginal: true, reason: "playback_traits", tracks: vm.currentPlexTrackIDs(),
++                                  restoring: vm.planSnapshot)
++        }
++    }
++
+     /// Reloads at the playhead on the file or on a transcode at `activeStreamPlan`'s step,
+     /// keeping the paused state and the audio and subtitle picks.
+     /// A provider that will not transcode leaves the old stream playing and the plan as `snapshot` had it.
+diff -ruN '--exclude=.DS_Store' a/Rivulet/Views/Settings/UIKit/SettingsPageModels.swift Rivulet-Fork/Rivulet/Views/Settings/UIKit/SettingsPageModels.swift
+--- a/Rivulet/Views/Settings/UIKit/SettingsPageModels.swift	2026-12-07 23:29:42.000000000 +0000
++++ b/Rivulet/Views/Settings/UIKit/SettingsPageModels.swift	2026-12-09 09:46:06.447926530 +0000
+@@ -398,7 +398,7 @@
+ 
+     /// "" is Off; the rest are the layouts the engine renders heights into.
+     private static var heightSpeakersPicker: [SettingsRowItem] {
+-        ["", "5.1.2", "5.1.4", "7.1.2", "7.1.4", "9.1.6"].map { layout in
++        AetherPlayer.heightSpeakerLayouts.map { layout in
+             SettingsRowItem(id: "hs_\(layout.isEmpty ? "off" : layout)", verbatim: layout.isEmpty ? String(localized: "Off") : layout,
+                             kind: .selectable(isSelected: { heightSpeakers == layout }, value: { nil }, handler: { vc in
+                 SettingsStore.setString(AetherPlayer.heightSpeakersKey, layout)
